@@ -88,6 +88,8 @@ wss.on('connection', (ws) => {
           skin: msg.skin, helmet: msg.helmet, eq: msg.eq,
           attacking: Boolean(msg.attacking), blocking: Boolean(msg.blocking)
         });
+      } else if (msg.type === 'mob_hit_relay') {
+        broadcastToRoom(p.room, { type: 'mob_hit_relay', uid: msg.uid, dmg: msg.dmg });
       } else if (msg.type === 'mobs_sync') {
         if (Array.isArray(msg.mobs)) roomMobs.set(p.room, msg.mobs);
       } else if (msg.type === 'place_building') {
