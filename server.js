@@ -17,6 +17,7 @@ const clients = new Map();
 const wars = new Array();
 const roomBuildings = new Map();
 const roomMobs = new Map();
+const processedHitIds = new Set();
 let nextId = 1;
 let nextMobId = 1;
 
@@ -28,18 +29,18 @@ function getRoomBuildings(r) {
 function initRoomMobs(roomId) {
   if (roomMobs.has(roomId)) return roomMobs.get(roomId);
   const list = new Array();
-  for (let i = 0; i < 90; i++) {
-    const nearCenter = i < 16;
+  for (let i = 0; i < 95; i++) {
+    const nearCenter = i < 18;
     const r = Math.random();
     let type = 'rabbit', hp = 30, speed = 4.2, radius = 18, meat = 1, dmg = 0;
-    if (r < 0.16) { type = 'wolf'; hp = 75; speed = 4.6; radius = 24; meat = 2; dmg = 16; }
-    else if (r < 0.45) { type = 'boar'; hp = 85; speed = 3.5; radius = 26; meat = 3; dmg = 12; }
+    if (r < 0.18) { type = 'wolf'; hp = 75; speed = 4.6, radius = 24; meat = 2; dmg = 16; }
+    else if (r < 0.48) { type = 'boar'; hp = 85; speed = 3.5; radius = 26; meat = 3; dmg = 12; }
     const ax = nearCenter ? (MAP_SIZE / 2) + (Math.random() - 0.5) * 1400 : Math.random() * (MAP_SIZE - 400) + 200;
     const ay = nearCenter ? (MAP_SIZE / 2) + (Math.random() - 0.5) * 1400 : Math.random() * (MAP_SIZE - 400) + 200;
     list.push({
       id: nextMobId++, x: ax, y: ay, type, hp, maxHp: hp, speed, radius, meat, dmg,
       angle: Math.random() * Math.PI * 2, wanderTimer: 80, aggro: (type === 'wolf'),
-      cooldown: 0, isMoving: false
+      cooldown: 0, isMoving: false, dead: false
     });
   }
   for (let i = 0; i < 30; i++) {
@@ -52,7 +53,7 @@ function initRoomMobs(roomId) {
     list.push({
       id: nextMobId++, x: dx, y: dy, type, hp, maxHp: hp, speed, radius, meat, dmg,
       angle: Math.random() * Math.PI * 2, wanderTimer: 80, aggro: (type !== 'vulture'),
-      cooldown: 0, isMoving: false
+      cooldown: 0, isMoving: false, dead: false
     });
   }
   roomMobs.set(roomId, list);
@@ -78,9 +79,11 @@ function getWarBetween(p1, p2) {
   return null;
 }
 
-function broadcastToRoom(roomId, payload) {
+function broadcastToRoom(roomId, payload, excludeWs = null) {
   const raw = JSON.stringify(payload);
-  for (const [ws, p] of clients.entries()) if (ws.readyState === 1 && p.room === roomId) ws.send(raw);
+  for (const [ws, p] of clients.entries()) {
+    if (ws !== excludeWs && ws.readyState === 1 && p.room === roomId) ws.send(raw);
+  }
 }
 
 wss.on('connection', (ws) => {
@@ -118,23 +121,29 @@ wss.on('connection', (ws) => {
           attacking: Boolean(msg.attacking), blocking: Boolean(msg.blocking)
         });
       } else if (msg.type === 'hit_mob') {
+        if (!msg.hitId || processedHitIds.has(msg.hitId)) return;
+        processedHitIds.add(msg.hitId);
+        if (processedHitIds.size > 500) processedHitIds.delete(processedHitIds.values().next().value);
+
         const mobs = initRoomMobs(p.room);
         for (let i = mobs.length - 1; i >= 0; i--) {
           const m = mobs[i];
-          if (m.id === msg.id) {
+          if (m.id === msg.id && !m.dead) {
             m.hp -= (msg.dmg || 15);
             m.x += Math.cos(p.angle) * 18;
             m.y += Math.sin(p.angle) * 18;
             if (m.type === 'boar') m.aggro = true;
             if (m.hp <= 0) {
+              m.dead = true;
               mobs.splice(i, 1);
-              ws.send(JSON.stringify({ type: 'mob_reward', meat: m.meat, typeName: m.type }));
-              // Reaparecer nuevo mob lejos
+              if (ws.readyState === 1) {
+                ws.send(JSON.stringify({ type: 'mob_reward', meat: m.meat, rewardId: msg.hitId }));
+              }
               mobs.push({
                 id: nextMobId++, x: Math.random() * (MAP_SIZE - 400) + 200, y: Math.random() * (MAP_SIZE - 400) + 200,
                 type: m.type, hp: m.maxHp, maxHp: m.maxHp, speed: m.speed, radius: m.radius, meat: m.meat, dmg: m.dmg,
                 angle: Math.random() * Math.PI * 2, wanderTimer: 80, aggro: (m.type === 'wolf' || m.type === 'scorpion' || m.type === 'leopard'),
-                cooldown: 0, isMoving: false
+                cooldown: 0, isMoving: false, dead: false
               });
             }
             break;
@@ -181,8 +190,7 @@ wss.on('connection', (ws) => {
           }
         }
       } else if (msg.type === 'chat') {
-        const out = JSON.stringify({ type: 'chat', name: p.name, text: String(msg.text || '').slice(0, 80) });
-        for (const [otherWs, otherP] of clients.entries()) if (otherWs !== ws && otherWs.readyState === 1 && otherP.room === p.room) otherWs.send(out);
+        broadcastToRoom(p.room, { type: 'chat', name: p.name, text: String(msg.text || '').slice(0, 80) }, ws);
       }
     } catch (e) {}
   });
@@ -190,7 +198,6 @@ wss.on('connection', (ws) => {
   ws.on('close', () => clients.delete(ws));
 });
 
-// Tick único de simulación del servidor (50ms = 20 Hz)
 setInterval(() => {
   const now = Date.now();
   const activeRooms = new Set();
@@ -224,6 +231,9 @@ setInterval(() => {
           m.x += Math.cos(m.angle) * m.speed;
           m.y += Math.sin(m.angle) * m.speed;
           m.isMoving = true;
+        } else if (m.cooldown <= 0 && nearest.ws.readyState === 1) {
+          m.cooldown = 60;
+          nearest.ws.send(JSON.stringify({ type: 'mob_dmg', dmg: m.dmg || 12 }));
         }
       } else {
         m.wanderTimer--;
@@ -269,4 +279,4 @@ setInterval(() => {
   }
 }, 50);
 
-server.listen(PORT, () => console.log('Servidor Survivalist.io (Autoritativo Limpio) en puerto ' + PORT));
+server.listen(PORT, () => console.log('Servidor Survivalist.io (Estado Único Sin Errores) en puerto ' + PORT));
