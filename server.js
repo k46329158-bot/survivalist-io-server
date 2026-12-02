@@ -142,11 +142,11 @@ setInterval(() => {
       m.moving = false;
       if (near && m.type === 'rabbit' && minD < 200) {
         m.angle = Math.atan2(m.y - near.p.y, m.x - near.p.x);
-        m.x += Math.cos(m.angle) * m.speed; m.y += Math.sin(m.angle) * m.speed; m.moving = true;
+        m.x += Math.cos(m.angle) * (m.speed * 2.3); m.y += Math.sin(m.angle) * (m.speed * 2.3); m.moving = true;
       } else if (near && m.aggro && minD < 350) {
         m.angle = Math.atan2(near.p.y - m.y, near.p.x - m.x);
         if (minD > 35 + m.radius) {
-          m.x += Math.cos(m.angle) * m.speed; m.y += Math.sin(m.angle) * m.speed; m.moving = true;
+          m.x += Math.cos(m.angle) * (m.speed * 2.3); m.y += Math.sin(m.angle) * (m.speed * 2.3); m.moving = true;
         } else if (m.cd <= 0 && near.ws.readyState === 1) {
           m.cd = 60;
           near.ws.send(JSON.stringify({ type: 'mob_dmg', dmg: m.dmg }));
@@ -154,7 +154,7 @@ setInterval(() => {
       } else {
         m.timer--;
         if (m.timer <= 0) { m.timer = 80 + Math.random() * 100; m.angle += (Math.random() - 0.5) * 2; }
-        if (m.timer > 40) { m.x += Math.cos(m.angle) * (m.speed * 0.4); m.y += Math.sin(m.angle) * (m.speed * 0.4); m.moving = true; }
+        if (m.timer > 40) { m.x += Math.cos(m.angle) * (m.speed * 0.95); m.y += Math.sin(m.angle) * (m.speed * 0.95); m.moving = true; }
       }
       m.x = Math.max(100, Math.min(9900, m.x)); m.y = Math.max(100, Math.min(9900, m.y));
     }
